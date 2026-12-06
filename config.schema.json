@@ -63,7 +63,7 @@
         "type": "array",
         "required": false,
         "items": { "type": "string", "title": "Name or id" },
-        "description": "Accessory names such as \"Outdoor\", or full ids such as \"sensors:aabbcc000002:28ff000000000001\" when two boards use the same label. Leave empty to expose everything. Anything already in Apple Home and not on this list is removed on the next restart."
+        "description": "Accessory names such as \"Outdoor\", or full ids such as \"sensors:aabbcc000002:28ff000000000001\" when two boards use the same label; air conditioners: \"ac:living:heatercooler\", \"ac:bedroom:heatercooler\", \"ac:study:heatercooler\". Leave empty to expose everything. Anything already in Apple Home and not on this list is removed on the next restart."
       },
       "exclude": {
         "title": "Expose everything except these",

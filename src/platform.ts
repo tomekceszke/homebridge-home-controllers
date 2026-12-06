@@ -17,6 +17,8 @@ import {
   documentTime, REQUEST_TOPIC, requestPayload, thermostatView, type ThermostatRequest,
 } from './devices/thermostat.js';
 import { ThermostatAccessory } from './thermostat.js';
+import { AirconAccessory } from './aircon.js';
+import { AC_UNITS, airconPayload, airconView, type AirconRequest } from './devices/aircon.js';
 
 interface BrokerConfig {
   host?: string;
@@ -47,7 +49,16 @@ interface Device {
   lastThermostatAt: number;
 }
 
+/* An air conditioner known from ac-agent (ac/<unit>/state every 60 s, ac/<unit>/status). */
+interface Aircon {
+  online: boolean;
+  lastStateAt: number;
+  handler?: AirconAccessory;
+}
+
 const RECHECK_INTERVAL_MS = 30_000;
+/* ac-agent polls every 60 s; three missed polls and the tile says No Response. */
+const AIRCON_STALE_MS = 180_000;
 /* heatronic publishes its thermostat document on every change and every 30 s while connected. */
 const THERMOSTAT_STALE_MS = 120_000;
 const THERMOSTAT_NAME = 'Thermostat';
@@ -77,6 +88,7 @@ export class HomeControllersPlatform implements DynamicPlatformPlugin {
 
   private readonly cached: PlatformAccessory[] = [];
   private readonly devices = new Map<string, Device>();
+  private readonly aircons = new Map<string, Aircon>();
   private client?: MqttClient;
   private recheck?: NodeJS.Timeout;
 
@@ -151,6 +163,10 @@ export class HomeControllersPlatform implements DynamicPlatformPlugin {
   private onMessage(topic: string, payload: Buffer): void {
     const [namespace, mac, kind] = topic.split('/');
     if (!namespace || !mac || !kind) {
+      return;
+    }
+    if (namespace === 'ac') {
+      this.onAircon(mac, kind, payload);
       return;
     }
     const key = `${namespace}/${mac}`;
@@ -252,20 +268,91 @@ export class HomeControllersPlatform implements DynamicPlatformPlugin {
       + `${view.acceptsRequests ? '' : ', requests refused'}`);
   }
 
+  /* ac/<unit>/state and ac/<unit>/status; ac/agent/... and unknown units are not air conditioners. */
+  private onAircon(unit: string, kind: string, payload: Buffer): void {
+    const known = AC_UNITS[unit];
+    if (known === undefined || (kind !== 'state' && kind !== 'status')) {
+      return;
+    }
+    let aircon = this.aircons.get(unit);
+    if (kind === 'status') {
+      if (aircon !== undefined) {
+        aircon.online = payload.toString() === 'online';
+        this.refreshAircon(aircon);
+      }
+      return;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload.toString());
+    } catch (error) {
+      this.log.warn(`ac/${unit}/state: unreadable (${(error as Error).message})`);
+      return;
+    }
+    const view = airconView(parsed, known.protocol);
+    if (view === null) {
+      this.log.warn(`ac/${unit}/state: not a state document, ignored`);
+      return;
+    }
+    const id = `ac:${unit}:heatercooler`;
+    if (!this.allowed(known.name, id)) {
+      return;
+    }
+    if (aircon === undefined) {
+      aircon = { online: true, lastStateAt: 0 };
+      this.aircons.set(unit, aircon);
+    }
+    aircon.online = true;
+    aircon.lastStateAt = Date.now();
+    if (aircon.handler === undefined) {
+      const uuid = this.api.hap.uuid.generate(id);
+      let accessory = this.cached.find((entry) => entry.UUID === uuid);
+      const added = accessory === undefined;
+      if (accessory === undefined) {
+        accessory = new this.api.platformAccessory(known.name, uuid);
+      }
+      accessory.context.id = id;
+      accessory.context.name = known.name;
+      aircon.handler = new AirconAccessory(this, accessory, unit, known.name, known.protocol, id);
+      if (added) {
+        this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+        this.log.info(`Added "${known.name}"`);
+      } else {
+        this.api.updatePlatformAccessories([accessory]);
+      }
+    }
+    aircon.handler.update(view, this.isAirconReachable(aircon));
+    this.log.debug(`${id} = ${view.power ? view.mode : 'off'}, set ${view.targetC ?? '?'} °C, room `
+      + `${view.indoorC ?? '?'} °C, fan ${view.fanAuto ? 'auto' : view.fanPercent ?? '?'}`);
+  }
+
+  /* A request on ac-controller's contract (DATA.md, ac/<unit>/set); ac-agent checks it again before it applies. */
+  async publishAirconRequest(unit: string, name: string, request: AirconRequest): Promise<void> {
+    const payload = airconPayload(request, Date.now());
+    await this.publishWithAck(`ac/${unit}/set`, payload);
+    this.log.info(`${name}: requested ${payload}`);
+  }
+
   /*
    * A panel request on heatronic's contract. Started only over a live connection, so nothing is queued while the
    * broker is down; without a PUBACK within a few seconds the Home app is told it failed.
    */
   async publishRequest(request: ThermostatRequest): Promise<void> {
+    const payload = requestPayload(request, Date.now());
+    await this.publishWithAck(REQUEST_TOPIC, payload);
+    this.log.info(`${THERMOSTAT_NAME}: requested ${payload}`);
+  }
+
+  /* Started only over a live connection, so nothing is queued while the broker is down. */
+  private async publishWithAck(topic: string, payload: string): Promise<void> {
     const client = this.client;
     if (client === undefined || !client.connected) {
       throw new Error('broker not connected');
     }
-    const payload = requestPayload(request, Date.now());
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
-        client.publishAsync(REQUEST_TOPIC, payload, { qos: 1, retain: false }),
+        client.publishAsync(topic, payload, { qos: 1, retain: false }),
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(new Error('no PUBACK within 5 s')), PUBLISH_TIMEOUT_MS);
         }),
@@ -273,7 +360,6 @@ export class HomeControllersPlatform implements DynamicPlatformPlugin {
     } finally {
       clearTimeout(timer);
     }
-    this.log.info(`${THERMOSTAT_NAME}: requested ${payload}`);
   }
 
   /*
@@ -400,9 +486,20 @@ export class HomeControllersPlatform implements DynamicPlatformPlugin {
     device.thermostat?.setReachable(this.isThermostatReachable(device));
   }
 
+  private isAirconReachable(aircon: Aircon): boolean {
+    return aircon.online && this.client?.connected === true && Date.now() - aircon.lastStateAt < AIRCON_STALE_MS;
+  }
+
+  private refreshAircon(aircon: Aircon): void {
+    aircon.handler?.setReachable(this.isAirconReachable(aircon));
+  }
+
   private refreshAll(): void {
     for (const device of this.devices.values()) {
       this.refresh(device);
+    }
+    for (const aircon of this.aircons.values()) {
+      this.refreshAircon(aircon);
     }
   }
 }

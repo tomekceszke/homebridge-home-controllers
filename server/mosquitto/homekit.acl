@@ -11,9 +11,9 @@ user gate-controller
 topic write gate/+/state
 topic readwrite gate/+/status
 
-# The bridge reads every namespace and writes one topic: the Apple Home thermostat's request (set point,
-# pause), which heatronic-controller validates and clamps like any panel's. A leaked bridge password can
-# ask for a set point and nothing else: it cannot forge a valve event or a sensor reading.
+# The bridge reads every namespace and writes requests only: the Apple Home thermostat's (set point, pause),
+# which heatronic-controller validates and clamps like any panel's, and the air conditioners' (power, mode,
+# set point, fan), which ac-agent checks (ac-controller DATA.md). It cannot forge a valve event or a reading.
 user homebridge
 topic read sensors/#
 topic read water/#
@@ -21,3 +21,5 @@ topic read floorheating/#
 topic read gate/#
 topic read heatronic/#
 topic write heatronic/room/setpoint/set
+topic read ac/#
+topic write ac/+/set

@@ -1,8 +1,9 @@
 # homebridge-home-controllers
 
 Brings the house ESP32 controllers into Apple Home. It subscribes to the shared Mosquitto broker on
-`hc-data` and reads nothing else: no device is polled. The one thing it writes is the heating thermostat's
-request (set point, pause), on the same topic the wall panels use; the board that owns the heating decides.
+`hc-data` and reads nothing else: no device is polled. It writes requests only: the heating thermostat's (set
+point, pause), on the same topic the wall panels use, and the air conditioners' (power, mode, set point, fan) to
+ac-controller's agent. The device that owns the control decides.
 
 ## How it works
 
@@ -32,6 +33,7 @@ gate/aabbcc000005/state           pulse counter, camera health
 | water | `LeakSensor`, a `ContactSensor` "Unusual water use", a `ContactSensor` for the valve, and a `ContactSensor` for flow carrying the Eve flow-rate and daily-total characteristics |
 | floor heating | `TemperatureSensor` for the supply pipe, `ContactSensor` for the pump, `ContactSensor` for overheat |
 | gate | Optional `ContactSensor` for camera health |
+| air conditioners | One `HeaterCooler` per unit with a linked `Switch` "Nawiew auto" (below) |
 
 ### Two levels for water
 
@@ -87,6 +89,30 @@ false: the FW100 controls) and while the broker is down; nothing is queued for l
 every 30 s, so a retained copy left by a dead board does not count), the board is offline, or the room reading
 is missing.
 
+## Air conditioners
+
+ac-controller's agent polls the three split units every 60 s and publishes `ac/<unit>/state`; Apple Home gets one
+`HeaterCooler` per unit (ids `ac:<unit>:heatercooler`, names "Klimatyzator salon", "Klimatyzator sypialnia",
+"Klimatyzator gabinet"). The owner approved four controls and nothing else: dry and fan-only modes, louvres, eco,
+turbo and cleaning stay in the units' own apps.
+
+| Apple Home | From / to ac-agent |
+|---|---|
+| On / Off | `power` |
+| Heat / Cool / Auto | `mode`; in dry or fan-only the last of these three stays on screen and is not sent back |
+| Temperature (both thresholds) | `target_c`, 16–30 °C, 0.5 °C steps on the Midea units, whole degrees on the study |
+| Current temperature | `indoor_c` (the study's unit hangs above a radiator: about +1 °C while the heating runs) |
+| Heating / cooling / idle | Midea: the compressor runs; study (no compressor data): the room against the set point |
+| Fan slider | Midea: the unit's own 1–100 % (silent 20, low 40, medium 60, high 80, max 100); study: 25/50/75/100 = low/mid/high/strong. 0 sets the lowest speed, never Off |
+| "Nawiew auto" | `fan_speed: "auto"`; off sends the slider's value; moving the slider turns it off |
+
+Requests go to `ac/<unit>/set` (`"source": "apple"`, contract in ac-controller `docs/DATA.md`); several changes
+within 500 ms go out as one request, and a value the Home app merely re-sends (a mode along with a temperature) is
+not sent at all. The agent applies it and polls the unit at once, so the next state document confirms it within a
+few seconds; Apple Home shows the requested value until then, at most 35 s. A tile shows **No Response** when
+the agent reports the unit offline or its state is older than 180 s; after a Homebridge restart the tiles wait
+for the next poll (up to 60 s), because the state is not retained.
+
 ## Choosing what appears
 
 Ten temperature sensors is a lot of tiles for a house that cares about two of them. `include` is an
@@ -139,7 +165,7 @@ status alone, so a permanently unreachable device never reaches Apple Home.
 
 ## Broker account
 
-The plugin needs a reading account that may also write the one thermostat request topic. Device
+The plugin needs a reading account that may also write the request topics (thermostat, air conditioners). Device
 accounts will not work: they are write-only, so subscribing with one returns the retained status topics
 and nothing else. `server/install.sh` provisions
 `homebridge` along with the two device accounts that exist only for this integration.
@@ -183,7 +209,8 @@ API, so it runs unchanged on both.
 
 ## One write, by design
 
-The plugin never calls a device. Its only write is the thermostat request (1.4.0), which the heating board
-validates and clamps like a request from any wall panel; a leaked bridge password can ask for a set point
-or a pause and nothing more. Control of the valve, the pump and the gate stays out of scope: nothing in
+The plugin never calls a device. It writes two kinds of request: the thermostat's (1.4.0), which the heating
+board validates and clamps like a request from any wall panel, and the air conditioners' (1.5.0), which
+ac-agent checks the same way (four controls, a 30 s freshness window). A leaked bridge password can ask for a
+set point, a pause or an air conditioner setting and nothing more. Control of the valve, the pump and the gate stays out of scope: nothing in
 Apple Home is allowed to move water or open a gate.
