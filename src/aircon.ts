@@ -21,13 +21,15 @@ interface Pending<T> {
 }
 
 /*
- * One air conditioner as a HomeKit HeaterCooler, with a linked switch "Nawiew auto". Like the thermostat it only
+ * One air conditioner as a HomeKit HeaterCooler, with a linked Fanv2 "Nawiew" for the fan: the Home app does not
+ * show a HeaterCooler's own RotationSpeed (seen 2026-12-07), so the slider and auto/manual live on the fan, whose
+ * on/off is the unit's power. Like the thermostat it only
  * asks: every change goes to ac/<unit>/set, and what is shown is ac-agent's state document, except while a request
  * waits for its confirmation.
  */
 export class AirconAccessory {
   private readonly service: Service;
-  private readonly fanAuto: Service;
+  private readonly fan: Service;
   private view: AirconView | null = null;
   private reachable = false;
   private readonly pending: { [F in Field]?: Pending<NonNullable<AirconRequest[F]>> } = {};
@@ -58,11 +60,20 @@ export class AirconAccessory {
     this.service.setCharacteristic(Characteristic.Name, name);
     this.service.setPrimaryService(true);
 
-    this.fanAuto = this.accessory.getServiceById(Service.Switch, 'fan-auto')
-      ?? this.accessory.addService(Service.Switch, 'Nawiew auto', 'fan-auto');
-    this.fanAuto.setCharacteristic(Characteristic.Name, 'Nawiew auto');
-    if (!this.service.linkedServices.includes(this.fanAuto)) {
-      this.service.addLinkedService(this.fanAuto);
+    /* 1.5.0 had a switch "Nawiew auto" and the slider on the HeaterCooler: a cached accessory drops both. */
+    const oldSwitch = this.accessory.getServiceById(Service.Switch, 'fan-auto');
+    if (oldSwitch !== undefined) {
+      this.service.removeLinkedService(oldSwitch);
+      this.accessory.removeService(oldSwitch);
+    }
+    if (this.service.testCharacteristic(Characteristic.RotationSpeed)) {
+      this.service.removeCharacteristic(this.service.getCharacteristic(Characteristic.RotationSpeed));
+    }
+
+    this.fan = this.accessory.getServiceById(Service.Fanv2, 'fan') ?? this.accessory.addService(Service.Fanv2, 'Nawiew', 'fan');
+    this.fan.setCharacteristic(Characteristic.Name, 'Nawiew');
+    if (!this.service.linkedServices.includes(this.fan)) {
+      this.service.addLinkedService(this.fan);
     }
 
     this.service.getCharacteristic(Characteristic.Active)
@@ -93,14 +104,19 @@ export class AirconAccessory {
         .onSet((value) => this.change('targetC', requestedTarget(Number(value), protocol)));
     }
 
-    this.service.getCharacteristic(Characteristic.RotationSpeed)
+    this.fan.getCharacteristic(Characteristic.Active)
+      .onGet(() => this.read(() => this.activeValue()))
+      .onSet((value) => this.change('power', value === Characteristic.Active.ACTIVE));
+
+    this.fan.getCharacteristic(Characteristic.RotationSpeed)
       .setProps({ minValue: 0, maxValue: 100, minStep: protocol === 'tuya' ? 25 : 1 })
       .onGet(() => this.read(() => this.fanPercent()))
       .onSet((value) => this.change('fanSpeed', requestedFan(Number(value), protocol)));
 
-    this.fanAuto.getCharacteristic(Characteristic.On)
-      .onGet(() => this.read(() => this.isFanAuto()))
-      .onSet((value) => this.change('fanSpeed', value === true ? 'auto' : requestedFan(this.fanPercent(), protocol)));
+    this.fan.getCharacteristic(Characteristic.TargetFanState)
+      .onGet(() => this.read(() => this.fanStateValue()))
+      .onSet((value) => this.change('fanSpeed', value === Characteristic.TargetFanState.AUTO
+        ? 'auto' : requestedFan(this.fanPercent(), protocol)));
 
     this.service.getCharacteristic(Characteristic.TemperatureDisplayUnits)
       .onGet(() => Characteristic.TemperatureDisplayUnits.CELSIUS)
@@ -178,6 +194,12 @@ export class AirconAccessory {
       return shown;
     }
     return this.view?.fanPercent ?? this.lastFanPercent;
+  }
+
+  private fanStateValue(): number | null {
+    const auto = this.isFanAuto();
+    const { TargetFanState } = this.platform.Characteristic;
+    return auto === null ? null : auto ? TargetFanState.AUTO : TargetFanState.MANUAL;
   }
 
   private activeValue(): number | null {
@@ -312,8 +334,9 @@ export class AirconAccessory {
       [this.service, Characteristic.CurrentTemperature, this.view?.indoorC ?? null],
       [this.service, Characteristic.HeatingThresholdTemperature, target],
       [this.service, Characteristic.CoolingThresholdTemperature, target],
-      [this.service, Characteristic.RotationSpeed, this.view === null ? null : this.fanPercent()],
-      [this.fanAuto, Characteristic.On, this.isFanAuto()],
+      [this.fan, Characteristic.Active, this.activeValue()],
+      [this.fan, Characteristic.RotationSpeed, this.view === null ? null : this.fanPercent()],
+      [this.fan, Characteristic.TargetFanState, this.fanStateValue()],
     ];
     for (const [service, characteristic, value] of values) {
       if (value === null || !this.reachable) {

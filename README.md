@@ -33,7 +33,7 @@ gate/aabbcc000005/state           pulse counter, camera health
 | water | `LeakSensor`, a `ContactSensor` "Unusual water use", a `ContactSensor` for the valve, and a `ContactSensor` for flow carrying the Eve flow-rate and daily-total characteristics |
 | floor heating | `TemperatureSensor` for the supply pipe, `ContactSensor` for the pump, `ContactSensor` for overheat |
 | gate | Optional `ContactSensor` for camera health |
-| air conditioners | One `HeaterCooler` per unit with a linked `Switch` "Nawiew auto" (below) |
+| air conditioners | One `HeaterCooler` per unit with a linked `Fanv2` "Nawiew" (below) |
 
 ### Two levels for water
 
@@ -103,8 +103,8 @@ turbo and cleaning stay in the units' own apps.
 | Temperature (both thresholds) | `target_c`, 16–30 °C, 0.5 °C steps on the Midea units, whole degrees on the study |
 | Current temperature | `indoor_c` (the study's unit hangs above a radiator: about +1 °C while the heating runs) |
 | Heating / cooling / idle | Midea: the compressor runs; study (no compressor data): the room against the set point |
-| Fan slider | Midea: the unit's own 1–100 % (silent 20, low 40, medium 60, high 80, max 100); study: 25/50/75/100 = low/mid/high/strong. 0 sets the lowest speed, never Off |
-| "Nawiew auto" | `fan_speed: "auto"`; off sends the slider's value; moving the slider turns it off |
+| "Nawiew" slider (linked `Fanv2`; the Home app does not show a HeaterCooler's own fan speed) | Midea: the unit's own 1–100 % (silent 20, low 40, medium 60, high 80, max 100); study: 25/50/75/100 = low/mid/high/strong. 0 sets the lowest speed, never Off |
+| "Nawiew" Auto / Manual | Auto sends `fan_speed: "auto"`, Manual the slider's value; moving the slider means Manual. The fan's own on/off is the unit's power |
 
 Requests go to `ac/<unit>/set` (`"source": "apple"`, contract in ac-controller `docs/DATA.md`); several changes
 within 500 ms go out as one request, and a value the Home app merely re-sends (a mode along with a temperature) is
