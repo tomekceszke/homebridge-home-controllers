@@ -245,6 +245,14 @@ export class AirconAccessory {
     }
     this.pending[field] = { value, until: Date.now() + CONFIRM_MS } as typeof this.pending[F];
     this.outgoing = mergeRequests(this.outgoing, { [field]: value });
+    /* Switched on from a mode the tile cannot show (a Midea unit keeps fan-only or dry while off): it starts in
+     * the mode on screen, not in one the owner cannot see. */
+    const hidden = this.view.mode === 'dry' || this.view.mode === 'fan_only';
+    if (field === 'power' && value === true && hidden && this.outgoing.mode === undefined) {
+      const mode = this.mode()!;
+      this.pending.mode = { value: mode, until: Date.now() + CONFIRM_MS };
+      this.outgoing = mergeRequests(this.outgoing, { mode });
+    }
     if (this.sendTimer === undefined) {
       this.sendTimer = setTimeout(() => this.send(), SEND_DELAY_MS);
     }
