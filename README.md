@@ -104,7 +104,7 @@ turbo and cleaning stay in the units' own apps.
 | Current temperature | `indoor_c` (the study's unit hangs above a radiator: about +1 °C while the heating runs) |
 | Heating / cooling / idle | Midea: the compressor runs; study (no compressor data): the room against the set point |
 | "Nawiew" slider (linked `Fanv2`; the Home app does not show a HeaterCooler's own fan speed) | Midea: the unit's own 1–100 % (silent 20, low 40, medium 60, high 80, max 100); study: 25/50/75/100 = low/mid/high/strong. 0 sets the lowest speed, never Off |
-| "Nawiew auto" switch | on sends `fan_speed: "auto"`, off the slider's value; moving the slider turns it off. The Home app shows neither the fan's own Auto / Manual (still exposed) nor a HeaterCooler's fan speed, hence the switch. The fan's own on/off is the unit's power |
+| "Nawiew auto" switch | on sends `fan_speed: "auto"`, off the slider's value; moving the slider turns it off. It reads off while the unit is off, because the Home app calls a tile On when any of its services is on. The Home app shows neither the fan's own Auto / Manual (still exposed) nor a HeaterCooler's fan speed, hence the switch. The fan's own on/off is the unit's power |
 
 Requests go to `ac/<unit>/set` (`"source": "apple"`, contract in ac-controller `docs/DATA.md`); several changes
 within 500 ms go out as one request, and a value the Home app merely re-sends (a mode along with a temperature) is

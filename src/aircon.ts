@@ -117,7 +117,7 @@ export class AirconAccessory {
       .onSet((value) => this.change('fanSpeed', requestedFan(Number(value), protocol)));
 
     this.fanAuto.getCharacteristic(Characteristic.On)
-      .onGet(() => this.read(() => this.isFanAuto()))
+      .onGet(() => this.read(() => this.fanAutoSwitch()))
       .onSet((value) => this.change('fanSpeed', value === true ? 'auto' : requestedFan(this.fanPercent(), protocol)));
 
     this.fan.getCharacteristic(Characteristic.TargetFanState)
@@ -201,6 +201,13 @@ export class AirconAccessory {
       return shown;
     }
     return this.view?.fanPercent ?? this.lastFanPercent;
+  }
+
+  /* The Home app calls a whole tile "On" when any of its services is on: with the unit off the switch reads off
+   * too, or a stopped unit left on fan auto (the usual state) would show as running. */
+  private fanAutoSwitch(): boolean | null {
+    const auto = this.isFanAuto();
+    return auto === null ? null : auto && this.power() === true;
   }
 
   private fanStateValue(): number | null {
@@ -344,7 +351,7 @@ export class AirconAccessory {
       [this.fan, Characteristic.Active, this.activeValue()],
       [this.fan, Characteristic.RotationSpeed, this.view === null ? null : this.fanPercent()],
       [this.fan, Characteristic.TargetFanState, this.fanStateValue()],
-      [this.fanAuto, Characteristic.On, this.isFanAuto()],
+      [this.fanAuto, Characteristic.On, this.fanAutoSwitch()],
     ];
     for (const [service, characteristic, value] of values) {
       if (value === null || !this.reachable) {

@@ -142,3 +142,10 @@ test('unreachable: no request goes out', async () => {
   await h.flush();
   assert.deepEqual(h.sent, []);
 });
+
+test('a unit that is off shows "Nawiew auto" off, so the tile reads Off', () => {
+  const h = harness('living', 'midea', OFF_FAN_ONLY);
+  assert.equal(h.fanAuto.getCharacteristic(Characteristic.On).value, false);
+  assert.equal(h.fan.getCharacteristic(Characteristic.Active).value, Characteristic.Active.INACTIVE);
+  assert.equal(h.heaterCooler.getCharacteristic(Characteristic.Active).value, Characteristic.Active.INACTIVE);
+});
