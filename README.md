@@ -99,7 +99,7 @@ turbo and cleaning stay in the units' own apps.
 | Apple Home | From / to ac-agent |
 |---|---|
 | On / Off | `power` |
-| Heat / Cool / Auto | `mode`; in dry or fan-only the last of these three stays on screen and is not sent back |
+| Heat / Cool / Auto | `mode`; in dry or fan-only the last of these three stays on screen and is not sent back, except when the unit is switched on from one of them: then it starts in the mode on screen (a Midea unit keeps fan-only while off) |
 | Temperature (both thresholds) | `target_c`, 16–30 °C, 0.5 °C steps on the Midea units, whole degrees on the study |
 | Current temperature | `indoor_c` (the study's unit hangs above a radiator: about +1 °C while the heating runs) |
 | Heating / cooling / idle | Midea: the compressor runs; study (no compressor data): the room against the set point |
