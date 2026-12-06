@@ -30,10 +30,11 @@ function harness(unit: string, protocol: AcProtocol, doc: Record<string, unknown
   handler.update(airconView({ ts: 1, unit, ...doc }, protocol)!, true);
   const heaterCooler = (accessory as unknown as InstanceType<typeof Accessory>).getService(Service.HeaterCooler)!;
   const fan = (accessory as unknown as InstanceType<typeof Accessory>).getServiceById(Service.Fanv2, 'fan')!;
+  const fanAuto = (accessory as unknown as InstanceType<typeof Accessory>).getServiceById(Service.Switch, 'fan-auto')!;
   const set = async (service: InstanceType<typeof Service>, characteristic: Parameters<typeof service.getCharacteristic>[0],
     value: number | boolean) => service.getCharacteristic(characteristic)!.handleSetRequest(value);
   const flush = () => new Promise((resolve) => setTimeout(resolve, 600));
-  return { sent, handler, accessory, heaterCooler, fan, set, flush };
+  return { sent, handler, accessory, heaterCooler, fan, fanAuto, set, flush };
 }
 
 const OFF_FAN_ONLY = { power: false, mode: 'fan_only', target_c: 23, indoor_c: 21.7, fan_speed: 'auto', compressor_hz: 0 };
@@ -78,13 +79,31 @@ test('the fan service is a linked Fanv2 "Nawiew"; the heater-cooler has no fan o
   assert.equal(h.fan.getCharacteristic(Characteristic.TargetFanState).value, Characteristic.TargetFanState.MANUAL);
 });
 
-test('a cached accessory loses the 1.5.0 switch and the heater-cooler slider', () => {
+test('a cached 1.5.0 accessory loses the heater-cooler slider', () => {
   const h = harness('living', 'midea', DRYING, (accessory) => {
     accessory.addService(Service.HeaterCooler).addCharacteristic(Characteristic.RotationSpeed);
-    accessory.addService(Service.Switch, 'Nawiew auto', 'fan-auto');
   });
-  assert.equal(h.accessory.getServiceById(Service.Switch, 'fan-auto'), undefined);
   assert.equal(h.heaterCooler.testCharacteristic(Characteristic.RotationSpeed), false);
+});
+
+test('"Nawiew auto" is a linked switch: on sends auto, off sends the slider value', async () => {
+  const living = harness('living', 'midea', DRYING);
+  assert.ok(living.heaterCooler.linkedServices.includes(living.fanAuto));
+  assert.equal(living.fanAuto.getCharacteristic(Characteristic.Name).value, 'Nawiew auto');
+  assert.equal(living.fanAuto.getCharacteristic(Characteristic.On).value, false);
+  await living.set(living.fanAuto, Characteristic.On, true);
+  const study = harness('study', 'tuya', { ...DRYING, mode: 'heat', fan_speed: 'auto' });
+  assert.equal(study.fanAuto.getCharacteristic(Characteristic.On).value, true);
+  await study.set(study.fanAuto, Characteristic.On, false);
+  await living.flush();
+  assert.deepEqual(living.sent, [{ fanSpeed: 'auto' }]);
+  assert.deepEqual(study.sent, [{ fanSpeed: 50 }]);
+});
+
+test('moving the slider turns "Nawiew auto" off on screen', async () => {
+  const h = harness('study', 'tuya', { ...DRYING, mode: 'heat', fan_speed: 'auto' });
+  await h.set(h.fan, Characteristic.RotationSpeed, 75);
+  assert.equal(h.fanAuto.getCharacteristic(Characteristic.On).value, false);
 });
 
 test('fan auto/manual: auto sends auto, manual sends the slider value', async () => {

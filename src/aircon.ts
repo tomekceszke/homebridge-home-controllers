@@ -21,15 +21,17 @@ interface Pending<T> {
 }
 
 /*
- * One air conditioner as a HomeKit HeaterCooler, with a linked Fanv2 "Nawiew" for the fan: the Home app does not
- * show a HeaterCooler's own RotationSpeed (seen 2026-12-07), so the slider and auto/manual live on the fan, whose
- * on/off is the unit's power. Like the thermostat it only
+ * One air conditioner as a HomeKit HeaterCooler, with a linked Fanv2 "Nawiew" for the fan speed and a linked switch
+ * "Nawiew auto". The Home app shows neither a HeaterCooler's own RotationSpeed nor a fan's auto/manual (both seen
+ * 2026-12-07), but it does show the fan's slider and a linked switch. The fan's on/off is the unit's power. Like the
+ * thermostat it only
  * asks: every change goes to ac/<unit>/set, and what is shown is ac-agent's state document, except while a request
  * waits for its confirmation.
  */
 export class AirconAccessory {
   private readonly service: Service;
   private readonly fan: Service;
+  private readonly fanAuto: Service;
   private view: AirconView | null = null;
   private reachable = false;
   private readonly pending: { [F in Field]?: Pending<NonNullable<AirconRequest[F]>> } = {};
@@ -60,12 +62,7 @@ export class AirconAccessory {
     this.service.setCharacteristic(Characteristic.Name, name);
     this.service.setPrimaryService(true);
 
-    /* 1.5.0 had a switch "Nawiew auto" and the slider on the HeaterCooler: a cached accessory drops both. */
-    const oldSwitch = this.accessory.getServiceById(Service.Switch, 'fan-auto');
-    if (oldSwitch !== undefined) {
-      this.service.removeLinkedService(oldSwitch);
-      this.accessory.removeService(oldSwitch);
-    }
+    /* 1.5.0 had the slider on the HeaterCooler, where the Home app does not show it. */
     if (this.service.testCharacteristic(Characteristic.RotationSpeed)) {
       this.service.removeCharacteristic(this.service.getCharacteristic(Characteristic.RotationSpeed));
     }
@@ -74,6 +71,12 @@ export class AirconAccessory {
     this.fan.setCharacteristic(Characteristic.Name, 'Nawiew');
     if (!this.service.linkedServices.includes(this.fan)) {
       this.service.addLinkedService(this.fan);
+    }
+    this.fanAuto = this.accessory.getServiceById(Service.Switch, 'fan-auto')
+      ?? this.accessory.addService(Service.Switch, 'Nawiew auto', 'fan-auto');
+    this.fanAuto.setCharacteristic(Characteristic.Name, 'Nawiew auto');
+    if (!this.service.linkedServices.includes(this.fanAuto)) {
+      this.service.addLinkedService(this.fanAuto);
     }
 
     this.service.getCharacteristic(Characteristic.Active)
@@ -112,6 +115,10 @@ export class AirconAccessory {
       .setProps({ minValue: 0, maxValue: 100, minStep: protocol === 'tuya' ? 25 : 1 })
       .onGet(() => this.read(() => this.fanPercent()))
       .onSet((value) => this.change('fanSpeed', requestedFan(Number(value), protocol)));
+
+    this.fanAuto.getCharacteristic(Characteristic.On)
+      .onGet(() => this.read(() => this.isFanAuto()))
+      .onSet((value) => this.change('fanSpeed', value === true ? 'auto' : requestedFan(this.fanPercent(), protocol)));
 
     this.fan.getCharacteristic(Characteristic.TargetFanState)
       .onGet(() => this.read(() => this.fanStateValue()))
@@ -337,6 +344,7 @@ export class AirconAccessory {
       [this.fan, Characteristic.Active, this.activeValue()],
       [this.fan, Characteristic.RotationSpeed, this.view === null ? null : this.fanPercent()],
       [this.fan, Characteristic.TargetFanState, this.fanStateValue()],
+      [this.fanAuto, Characteristic.On, this.isFanAuto()],
     ];
     for (const [service, characteristic, value] of values) {
       if (value === null || !this.reachable) {
